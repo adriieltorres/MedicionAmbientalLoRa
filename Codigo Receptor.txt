@@ -1,0 +1,123 @@
+// Credenciales del proyecto en Blynk
+#define BLYNK_TEMPLATE_ID   "TMPL23gyFkpKJ"
+#define BLYNK_TEMPLATE_NAME "SistemaMedicion"
+#define BLYNK_AUTH_TOKEN    "xwvJwyW6PYVjOMAqfhL-bwJM9dt33sRh"
+#define BLYNK_PRINT Serial
+
+#include <WiFi.h>
+#include <BlynkSimpleEsp32.h>
+#include <RadioLib.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_ST7735.h>
+#include <SPI.h>
+
+char ssid[] = "NOMBRE_DE_TU_WIFI";
+char pass[] = "CLAVE_DE_TU_WIFI";
+
+// Pines de pantalla TFT (ST7735) en Heltec Wireless Tracker
+#define TFT_CS     38
+#define TFT_RST    39
+#define TFT_DC     40
+#define TFT_MOSI   42
+#define TFT_SCLK   41
+#define TFT_LED    21
+#define TFT_CTRL   46
+#define VEXT_PIN    3
+
+// Pines del chip de radio SX1262
+#define LORA_NSS   8
+#define LORA_DIO1  14
+#define LORA_RST   12
+#define LORA_BUSY  13
+
+Adafruit_ST7735 tft = Adafruit_ST7735(TFT_CS, TFT_DC, TFT_MOSI, TFT_SCLK, TFT_RST);
+SX1262 radio = new Module(LORA_NSS, LORA_DIO1, LORA_RST, LORA_BUSY);
+
+// Estructura idéntica a la del Radio Node
+struct PaqueteAmbiental {
+  int id_mensaje;
+  float temperatura;
+  float humedad;
+  float presion;
+  int bateria;
+};
+
+PaqueteAmbiental datosRecibidos;
+
+void setup() {
+  Serial.begin(115200);
+
+  // 1. Encender periféricos y pantalla TFT
+  pinMode(VEXT_PIN, OUTPUT);
+  digitalWrite(VEXT_PIN, HIGH);
+  pinMode(TFT_CTRL, OUTPUT);
+  digitalWrite(TFT_CTRL, LOW);
+  pinMode(TFT_LED, OUTPUT);
+  digitalWrite(TFT_LED, HIGH);
+
+  tft.initR(INITR_MINI160x80);
+  tft.setRotation(1);
+  tft.invertDisplay(true);
+  tft.fillScreen(ST77XX_BLACK);
+
+  tft.setTextColor(ST77XX_YELLOW);
+  tft.setTextSize(1);
+  tft.setCursor(5, 5);
+  tft.println("GATEWAY LORA -> BLYNK");
+  tft.drawFastHLine(0, 15, 160, ST77XX_WHITE);
+
+  // 2. Iniciar radio SX1262 (915 MHz, BW 125, SF 7, CR 4/5, SyncWord 0x12)
+  int state = radio.begin(915.0, 125.0, 7, 5, 0x12, 14);
+  if (state != RADIOLIB_ERR_NONE) {
+    tft.setCursor(5, 25);
+    tft.setTextColor(ST77XX_RED);
+    tft.print("Error LoRa: "); tft.println(state);
+    while (true);
+  }
+
+  tft.setCursor(5, 25);
+  tft.setTextColor(ST77XX_CYAN);
+  tft.println("Conectando WiFi/Blynk...");
+
+  // 3. Conectar a Wi-Fi y Blynk
+  Blynk.begin(BLYNK_AUTH_TOKEN, ssid, pass);
+
+  tft.fillRect(0, 20, 160, 60, ST77XX_BLACK);
+  tft.setCursor(5, 30);
+  tft.setTextColor(ST77XX_GREEN);
+  tft.println("Sistema Online!");
+}
+
+void loop() {
+  Blynk.run();
+
+  // Escuchar paquetes entrantes en formato binario
+  int state = radio.receive((uint8_t*)&datosRecibidos, sizeof(datosRecibidos));
+
+  if (state == RADIOLIB_ERR_NONE) {
+    int rssi = radio.getRSSI();
+
+    // 1. Actualizar pantalla local TFT (Requisito RF1)
+    tft.fillRect(0, 18, 160, 62, ST77XX_BLACK);
+    tft.setCursor(5, 20);
+    tft.setTextColor(ST77XX_WHITE);
+    tft.print("T:"); tft.print(datosRecibidos.temperatura, 1); tft.print("C  ");
+    tft.print("H:"); tft.print(datosRecibidos.humedad, 0); tft.println("%");
+
+    tft.setCursor(5, 36);
+    tft.print("P:"); tft.print(datosRecibidos.presion, 1); tft.println(" hPa");
+
+    tft.setCursor(5, 52);
+    tft.setTextColor(ST77XX_GREEN);
+    tft.print("Pkt:#"); tft.print(datosRecibidos.id_mensaje);
+    tft.print(" RSSI:"); tft.println(rssi);
+
+    // 2. Subir a los Pines Virtuales ya creados en tu Blynk
+    Blynk.virtualWrite(V0, datosRecibidos.temperatura);
+    Blynk.virtualWrite(V1, datosRecibidos.humedad);
+    Blynk.virtualWrite(V2, datosRecibidos.presion);
+    Blynk.virtualWrite(V3, datosRecibidos.id_mensaje);
+    Blynk.virtualWrite(V4, rssi);
+    Blynk.virtualWrite(V9, datosRecibidos.bateria);
+  }
+}

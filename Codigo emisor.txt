@@ -1,0 +1,69 @@
+#include <SPI.h>
+#include <LoRa.h>
+#include <Wire.h>
+#include <Adafruit_BME280.h>
+
+// Pines internos de LoRa en el Radio Node v1.0
+const int csPin = 10;
+const int resetPin = 9;
+const int irqPin = 2;
+
+Adafruit_BME280 bme;
+
+// Estructura idéntica en ambos equipos para evitar corrupción de datos
+struct PaqueteAmbiental {
+  int id_mensaje;
+  float temperatura;
+  float humedad;
+  float presion;
+  int bateria;
+};
+
+PaqueteAmbiental misDatos;
+
+void setup() {
+  Serial.begin(9600);
+  
+  // Iniciar sensor BME280 (las placas violetas/rojas suelen usar dirección 0x76 o 0x77)
+  if (!bme.begin(0x76) && !bme.begin(0x77)) {
+    Serial.println("Error: No se detecta el sensor BME280 en A4/A5.");
+    while (1);
+  }
+
+  // Configurar LoRa en 915 MHz emparejado con la Heltec
+  LoRa.setPins(csPin, resetPin, irqPin);
+  if (!LoRa.begin(915E6)) {
+    Serial.println("Error: Fallo al iniciar el chip LoRa.");
+    while (1);
+  }
+
+  LoRa.setSyncWord(0x12);
+  LoRa.setSpreadingFactor(7);
+  LoRa.setSignalBandwidth(125E3);
+  LoRa.setCodingRate4(5);
+  LoRa.setTxPower(14);
+
+  misDatos.id_mensaje = 0;
+  Serial.println("Nodo Remoto BME280 + LoRa listo!");
+}
+
+void loop() {
+  misDatos.id_mensaje++;
+  misDatos.temperatura = bme.readTemperature();
+  misDatos.humedad     = bme.readHumidity();
+  misDatos.presion     = bme.readPressure() / 100.0F; // Conversión de Pa a hPa
+  misDatos.bateria     = 100; // Valor placeholder hasta conectar el divisor resistivo al ADC
+
+  // Enviar la estructura completa en formato binario
+  LoRa.beginPacket();
+  LoRa.write((uint8_t*)&misDatos, sizeof(misDatos));
+  LoRa.endPacket();
+
+  Serial.print("Enviado #"); Serial.print(misDatos.id_mensaje);
+  Serial.print(" | T: "); Serial.print(misDatos.temperatura);
+  Serial.print("C | H: "); Serial.print(misDatos.humedad);
+  Serial.print("% | P: "); Serial.print(misDatos.presion);
+  Serial.println(" hPa");
+
+  delay(5000);
+}
